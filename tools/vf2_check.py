@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Test if embedding counts match NetworkX's VF2 to check correctness.
+"""Test if embedding counts match NetworkX's VF2++ to check correctness.
 
 Usage: python3 tools/vf2_check.py <data_graph.txt> <results.csv> <query.txt>...
 
 Given a results CSV (written by run_plan.py), verify the embedding counts of
 finished runs (the `embeddings` column) are the same as the counts on the same
-queries found by NetworkX's VF2 (Cordella et al., 2004). VF2 doesn't share code
-with the C++ build. Both count the non-induced, label-preserving, injective
-matches (subgraph monomorphisms).
+queries found by NetworkX's VF2++ (Juttner and Madarasi, 2018). VF2++ doesn't
+share code with the C++ build. Both count the non-induced, label-preserving,
+injective matches (subgraph monomorphisms).
 
 Exits with status 1 if any query disagrees.
 """
@@ -18,7 +18,6 @@ import sys
 import time
 
 import networkx as nx
-from networkx.algorithms import isomorphism
 
 
 def load(path):
@@ -47,12 +46,10 @@ with open(results_path) as f:
 disagreements = 0
 for query_path in query_paths:
     query = load(query_path)
-    label_match = isomorphism.categorical_node_match("label", None)
-    matcher = isomorphism.GraphMatcher(data, query, node_match=label_match)
 
     start = time.time()
     count = 0
-    for _ in matcher.subgraph_monomorphisms_iter():
+    for _ in nx.vf2pp_all_monomorphisms(data, query, node_label="label"):
         count += 1
     seconds = time.time() - start
 
@@ -65,7 +62,7 @@ for query_path in query_paths:
     else:
         verdict = "DISAGREE"
         disagreements += 1
-    counts = f"VF2 {count} ({seconds:.1f} s), recorded {sorted(found)}"
+    counts = f"VF2++ {count} ({seconds:.1f} s), recorded {sorted(found)}"
     print(f"{tail}: {counts}, {verdict}", flush=True)
 
 if disagreements:
