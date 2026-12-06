@@ -34,6 +34,7 @@ MatchingCommand::MatchingCommand(const int argc, char **argv) : CommandParser(ar
     options_key[OptionKeyword::BlockEmbeddings] = "-block";
     options_key[OptionKeyword::InitTaskCount] = "-inittasks";
     options_key[OptionKeyword::ZeroAllocType] = "-zeroalloc";
+    options_key[OptionKeyword::HugePages] = "-hugepages";
     processOptions();
 };
 

@@ -4,10 +4,14 @@
 #include "utility/statistics/Logs.h"
 
 #include <atomic>
+#include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <vector>
+
+#include <sys/mman.h>
 
 namespace {
 
@@ -58,6 +62,24 @@ ThreadSink* acquireSink(int id_unit, int length) {
     return t_sinks[id_unit];
 }
 
+// TODO: document
+void adviseHugePages(void* p, size_t bytes) {
+    if (!Materializer::huge_pages) {
+        return;
+    }
+    const uintptr_t huge_page = 2 * 1024 * 1024;
+    uintptr_t start = ((uintptr_t)p + huge_page - 1) & ~(huge_page - 1);
+    uintptr_t end = ((uintptr_t)p + bytes) & ~(huge_page - 1);
+    if (start >= end) {
+        return;
+    }
+    if (madvise((void*)start, end - start, MADV_HUGEPAGE) != 0) {
+        int error = errno;
+        LOG() << "Error: madvise(MADV_HUGEPAGE) failed: " << std::strerror(error) << std::endl;
+        abort();
+    }
+}
+
 } // namespace
 
 void
@@ -77,7 +99,10 @@ Materializer::recordSlow(int id_unit, const ui* embedding, int length) {
 
     ThreadSink* sink = acquireSink(id_unit, length);
     if (sink->blocks.empty() || sink->used_in_block == block_embeddings) {
-        sink->blocks.push_back(new ui[block_embeddings * (size_t)length]);
+        size_t block_values = block_embeddings * (size_t)length;
+        ui* block = new ui[block_values];
+        adviseHugePages(block, block_values * sizeof(ui));
+        sink->blocks.push_back(block);
         sink->used_in_block = 0;
         g_block_count.fetch_add(1, std::memory_order_relaxed);
     }
@@ -109,6 +134,7 @@ Materializer::consolidate() {
         // One allocation for the whole table; each block is freed as soon as it
         // has been copied, so the two representations do not both stay live.
         pm->data.reserve(pm->data.size() + total * pm->length);
+        adviseHugePages(pm->data.data(), pm->data.capacity() * sizeof(ui));
         for (ThreadSink* sink : g_registry) {
             if (sink->id_unit != id_unit) {
                 continue;

@@ -61,6 +61,7 @@ enum OptionKeyword {
     BlockEmbeddings = 28,                 // -block, embeddings per thread-local block
     InitTaskCount = 29,                   // -inittasks, total initial tasks
     ZeroAllocType = 30,                   // -zeroalloc, fill | calloc
+    HugePages = 31,                       // -hugepages, present or absent
 };
 
 class MatchingCommand : public CommandParser{
@@ -202,6 +203,10 @@ public:
 
     std::string getZeroAllocType() {
         return options_value[OptionKeyword::ZeroAllocType] == "" ? "fill" : options_value[OptionKeyword::ZeroAllocType];
+    }
+
+    bool getHugePages() {
+        return commandOptionExists(options_key[OptionKeyword::HugePages]);
     }
 };
 

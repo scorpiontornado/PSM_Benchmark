@@ -54,6 +54,10 @@ class Materializer {
     // makes a 10-vertex query's block 20 MiB, 128 times fewer allocations.
     static inline size_t block_embeddings = 524288;
 
+    // Set by -hugepages.
+    // TODO: document
+    static inline bool huge_pages = false;
+
     // Register the units whose tables receive the results. Call once per query,
     // after the unit args are built and before enumeration starts.
     static void init(UnitArgs** unit_args_vec, int unit_count);

@@ -152,6 +152,7 @@ void split_Q_test(MatchingCommand& command) {
     setSinkType(command.getSinkType());
     setZeroAlloc(command.getZeroAllocType());
     Materializer::block_embeddings = std::stoul(command.getBlockEmbeddings());
+    Materializer::huge_pages = command.getHugePages();
     if (RESULT_MODE == ResultMode::RESULT_COUNT) {
         // The join phase consumes the per-unit tables and produces nothing
         // without them, so counting is not implementable under QSplit.
@@ -1096,6 +1097,7 @@ void split_C_test(MatchingCommand& command) {
     setSinkType(command.getSinkType());
     setZeroAlloc(command.getZeroAllocType());
     Materializer::block_embeddings = std::stoul(command.getBlockEmbeddings());
+    Materializer::huge_pages = command.getHugePages();
 
     // std::cout << "log all inputs" << std::endl;
     // std::cout << "input_query_graph_file : " << input_query_graph_file << std::endl;
