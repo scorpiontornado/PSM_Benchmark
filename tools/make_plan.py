@@ -130,6 +130,7 @@ DELIVERY_FLAGS = {
     "globallock": "-mode match -sink globallock",
     "threadlocal": "-mode match -sink threadlocal -block 524288",
     "delivered-small-blocks": "-mode match -sink threadlocal -block 4096",
+    "delivered-hugepages": "-mode match -sink threadlocal -block 524288 -hugepages",
     "repaired": "",
     "upstream": "",
 }
@@ -491,14 +492,17 @@ match experiment:
             processes=10,
         )
 
-    # Compare counting against storing for the pool and lazy oneTBB at
-    # 16, 24 and 32 threads, with small and large result blocks, to show the
-    # impact of block size past 16 threads. Each runtime also runs with the visited
-    # array from calloc instead of a fill; the 1-thread baseline is only run once, as
-    # the arms are the same for it. The queries are runtime-quick's on DBLP,
-    # plus the Human and Youtube queries that stored embeddings fastest on 1 thread
-    # in the runtime comparison. With the CPUs picked by run_plan.py on TODS1,
-    # 16 and 24 threads stay on one NUMA node whilst 32 spans both.
+    # Compare counting against storing for the pool and lazy oneTBB at 1 to 32
+    # threads, in every combination of three changes that make storing cheaper:
+    #   - the visited array from calloc instead of a fill
+    #   - big (524,288-embedding) result blocks instead of small (4096) ones
+    #   - 2 MiB pages for big blocks and the consolidated table (-hugepages)
+    # The 1-thread run (NOSPLIT) has one task, so calloc would change only one
+    # visited array (about 1 MB on Youtube); it runs with the fill only.
+    #
+    # The queries are runtime-quick's on DBLP, plus the Human and Youtube queries
+    # that stored embeddings fastest on 1 thread in the runtime comparison.
+    # On TODS1, run_plan.py keeps up to 24 threads on one NUMA node; 32 spans both.
     case "scaling":
         pool = ALL_COMBOS["pEC-cBNS-eLFTJ"]
         lazy = ALL_COMBOS["pEC-cOBNS-lazy-eLFTJ"]
@@ -507,9 +511,15 @@ match experiment:
             "pEC-cBNS-eLFTJ-calloc": f"{pool} -zeroalloc calloc",
             "pEC-cOBNS-lazy-eLFTJ-calloc": f"{lazy} -zeroalloc calloc",
         }
-        cells = with_one_thread(combos, [16, 24, 32])
-        cells += make_cells(calloc_combos, [16, 24, 32])
-        deliveries = ["count", "delivered-small-blocks", "delivered"]
+        threads = [2, 4, 8, 16, 24, 32]
+        cells = with_one_thread(combos, threads)
+        cells += make_cells(calloc_combos, threads)
+        deliveries = [
+            "count",
+            "delivered-small-blocks",
+            "delivered",
+            "delivered-hugepages",
+        ]
         add_processes(
             graph_path("dblp", "15"),
             slowest_queries("dblp", "15"),
