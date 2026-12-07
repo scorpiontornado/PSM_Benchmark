@@ -77,6 +77,12 @@ PERF_FIELDS = {
     "perf_node_load_misses": r"(?m)^(\d+),,node-load-misses,",
 }
 
+# Kernel counters from /proc/vmstat, read when a process starts and when it ends.
+# They count the whole machine, so other users' processes (and a paired process)
+# count too: huge pages given out on a page fault, faults that wanted a huge page but
+# got 4 KiB pages, and faults that stopped to rearrange memory into a free 2 MiB page.
+VMSTAT_FIELDS = ["thp_fault_alloc", "thp_fault_fallback", "compact_stall"]
+
 # Physical cores per socket on ICML2. Socket s has CPUs s * 16 to s * 16 + 15.
 SOCKET_CORES = 16
 
@@ -101,6 +107,17 @@ def mhz(cpus):
         with open(f"/sys/devices/system/cpu/cpu{c}/cpufreq/scaling_cur_freq") as f:
             khz.append(int(f.read()))
     return sum(khz) / len(khz) / 1000
+
+
+def vmstat():
+    """The machine's current values of VMSTAT_FIELDS."""
+    counts = {}
+    with open("/proc/vmstat") as f:
+        for line in f:
+            name, value = line.split()
+            if name in VMSTAT_FIELDS:
+                counts[name] = int(value)
+    return counts
 
 
 def load_average():
@@ -278,6 +295,7 @@ columns = [
     "eps",
     *PROCESS_FIELDS,
     *PERF_FIELDS,
+    *VMSTAT_FIELDS,
 ]
 
 # Socket number -> the process running on it.
@@ -319,6 +337,7 @@ def start(row, socket, slot):
     command += ["-d", row["data"], "-q", row["query"], *row["flags"].split()]
     command += ["-threadnums", thread_counts, "-num", "MAX", "-OutputFile", log]
 
+    vmstat_start = vmstat()
     process = subprocess.Popen(
         command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
     )
@@ -330,6 +349,7 @@ def start(row, socket, slot):
         "log": log,
         "t_start": time.time(),
         "load_start": load_average(),
+        "vmstat_start": vmstat_start,
         "mhz": [],
     }
 
@@ -338,6 +358,7 @@ def finish(socket):
     """Collect the process on the socket, report it if it failed, and write its rows."""
     job = running.pop(socket)
     time_text = job["process"].communicate()[1]
+    vmstat_end = vmstat()
     with open(run_path(job["row"], "stderr"), "w") as f:
         f.write(time_text)
     log_text = ""
@@ -369,8 +390,13 @@ def finish(socket):
         with open(run_path(row, "perf")) as f:
             perf_text = f.read()
 
+    vmstat_change = {}
+    for name in VMSTAT_FIELDS:
+        vmstat_change[name] = vmstat_end[name] - job["vmstat_start"][name]
+
     common = {
         **{k: last_match(p, perf_text) for k, p in PERF_FIELDS.items()},
+        **vmstat_change,
         "binary_sha1": binary_hash[row["binary"]],
         "cpus_used": job["cpus"],
         "slot": job["slot"],

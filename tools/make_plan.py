@@ -131,6 +131,11 @@ DELIVERY_FLAGS = {
     "threadlocal": "-mode match -sink threadlocal -block 524288",
     "delivered-small-blocks": "-mode match -sink threadlocal -block 4096",
     "delivered-hugepages": "-mode match -sink threadlocal -block 524288 -hugepages",
+    # 4,194,304 embeddings is 160 MiB per block: 8 times fewer blocks than 20 MiB.
+    "delivered-giant-blocks": "-mode match -sink threadlocal -block 4194304",
+    "delivered-giant-blocks-hugepages": (
+        "-mode match -sink threadlocal -block 4194304 -hugepages"
+    ),
     "repaired": "",
     "upstream": "",
 }
@@ -495,8 +500,10 @@ match experiment:
     # Compare counting against storing for the pool and lazy oneTBB at 1 to 32
     # threads, in every combination of three changes that make storing cheaper:
     #   - the visited array from calloc instead of a fill
-    #   - big (524,288-embedding) result blocks instead of small (4096) ones
-    #   - 2 MiB pages for big blocks and the consolidated table (-hugepages)
+    #   - result blocks of 4096 (small), 524,288 (big) or 4,194,304 (giant) embeddings
+    #   - 2 MiB pages for big and giant blocks and the consolidated table (-hugepages)
+    # Giant blocks change the memory map 8 times less often than big ones. With huge
+    # pages, each change makes the other threads wait longer at 24-32 threads.
     # The 1-thread run (NOSPLIT) has one task, so calloc would change only one
     # visited array (about 1 MB on Youtube); it runs with the fill only.
     #
@@ -519,6 +526,8 @@ match experiment:
             "delivered-small-blocks",
             "delivered",
             "delivered-hugepages",
+            "delivered-giant-blocks",
+            "delivered-giant-blocks-hugepages",
         ]
         add_processes(
             graph_path("dblp", "15"),
