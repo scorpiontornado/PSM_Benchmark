@@ -440,12 +440,22 @@ match experiment:
                 )
 
     case "sweep-hprd":
+        data = graph_path("HPRD", "15")
+        queries = screened_queries("HPRD", "15", 2)
         add_processes(
-            graph_path("HPRD", "15"),
-            screened_queries("HPRD", "15", 2),
-            with_one_thread(YU_COMBOS),
-            BOTH_COLUMNS,
-            processes=3,
+            data, queries, with_one_thread(YU_COMBOS), BOTH_COLUMNS, processes=3
+        )
+
+        # eCIR again with each of its two miscount fixes, -inheritfrozen and
+        # -frozensplitguard (described in GLOBALARGS, matching/Args.h).
+        # Yu et al.'s column only, because eCIR is not delivered.
+        fixed = {}
+        for name, flags in YU_COMBOS.items():
+            if name.endswith("-eCIR"):
+                fixed[f"{name}-inheritfrozen"] = f"{flags} -inheritfrozen"
+                fixed[f"{name}-frozensplitguard"] = f"{flags} -frozensplitguard"
+        add_processes(
+            data, queries, make_cells(fixed, THREADS), ["yu-setup"], processes=3
         )
 
     case "sweep-dblp":

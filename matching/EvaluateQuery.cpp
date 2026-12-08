@@ -708,6 +708,14 @@ EvaluateQuery::exploreCircinusStyle(TaskPool* taskPool, TaskSlot& task, int task
         }
     }
 
+    // The loop only sees the frozen vertices at or below this task's start depth.
+    // With -inheritfrozen, a task split off below them all still treats them as
+    // frozen, so each leaf counts its whole frozen group rather than 1.
+    // frozen_depthes is left untouched as it's never read.
+    if (TaskSlot::g_args->inherit_frozen) {
+        frozen_count = FU_fns.size();
+    }
+
     // for bsxGenerate
     ui* bsxidx = new ui[u_args->vertices_count];
     ui* cnt = new ui[u_args->vertices_count];
@@ -991,23 +999,31 @@ EvaluateQuery::exploreCircinusStyle(TaskPool* taskPool, TaskSlot& task, int task
             For split_Q methods or thread_num == 1, no need to further split a Unit's task.
             There is only one task for a unit(temporary).
         */
+        // With -frozensplitguard, a task doesn't split while it is working below a
+        // frozen vertex. Without it, has_frozen stays false and the task always tries
+        // to split, as in Yu et al.'s artifact.
         bool has_frozen = false;
-        for(int tempdetph = upper_depth; tempdetph < cur_depth; tempdetph++) {
-            if (FU_fns.find(order[tempdetph]) != FU_fns.end()) {
-                has_frozen = true;
-                break;
+        if (TaskSlot::g_args->frozen_split_guard) {
+            for(int tempdetph = upper_depth; tempdetph < cur_depth; tempdetph++) {
+                if (FU_fns.find(order[tempdetph]) != FU_fns.end()) {
+                    has_frozen = true;
+                    break;
+                }
             }
         }
-        // if (!has_frozen) {
-        //     // resetExeTime(start_time_exec);
-        //     taskPool->splitTask(task, cur_depth);
-        //     // resetExeTime(start_time_exec);
-        // }
-        if (1) {
+
+        // This "frozen split guard" was commented out in Yu et al.'s artifact,
+        // and the if (1) version was uncommented.
+        if (!has_frozen) {
             // resetExeTime(start_time_exec);
             taskPool->splitTask(task, cur_depth);
             // resetExeTime(start_time_exec);
         }
+        // if (1) {
+        //     // resetExeTime(start_time_exec);
+        //     taskPool->splitTask(task, cur_depth);
+        //     // resetExeTime(start_time_exec);
+        // }
     }
     handleTaskResp(l_embedding_count, l_call_count, start_time_exec);
 

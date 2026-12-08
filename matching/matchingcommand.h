@@ -62,6 +62,8 @@ enum OptionKeyword {
     InitTaskCount = 29,                   // -inittasks, total initial tasks
     ZeroAllocType = 30,                   // -zeroalloc, fill | calloc
     HugePages = 31,                       // -hugepages, present or absent
+    FrozenSplitGuard = 32,                // -frozensplitguard, present or absent
+    InheritFrozen = 33,                   // -inheritfrozen, present or absent
 };
 
 class MatchingCommand : public CommandParser{
@@ -207,6 +209,14 @@ public:
 
     bool getHugePages() {
         return commandOptionExists(options_key[OptionKeyword::HugePages]);
+    }
+
+    bool getFrozenSplitGuard() {
+        return commandOptionExists(options_key[OptionKeyword::FrozenSplitGuard]);
+    }
+
+    bool getInheritFrozen() {
+        return commandOptionExists(options_key[OptionKeyword::InheritFrozen]);
     }
 };
 

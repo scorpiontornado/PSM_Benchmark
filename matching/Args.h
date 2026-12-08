@@ -130,6 +130,12 @@ struct GLOBALARGS {
     // -split1thread: a 1-thread run takes the multi-thread path (initial tasks,
     // splitting, the runtime's threads) instead of running one task with no splits.
     bool split_one_thread{false};
+    // -frozensplitguard (Circinus only): a task doesn't split while it is working
+    // below a frozen query vertex. This is the guard Yu et al. left commented out.
+    bool frozen_split_guard{false};
+    // -inheritfrozen (Circinus only): a task split off below every frozen query
+    // vertex still treats them as frozen, so each leaf counts its whole frozen group.
+    bool inherit_frozen{false};
     int count_unit{0};
     UnitArgs **unitArgsVec{nullptr};
 

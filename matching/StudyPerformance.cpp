@@ -852,6 +852,12 @@ for (auto& method_type : backMethods) {
         abort();
     }
 
+    if (command.getFrozenSplitGuard() || command.getInheritFrozen()) {
+        LOG() << "Error: -frozensplitguard and -inheritfrozen support only "
+              << "-QorCandi C." << std::endl;
+        abort();
+    }
+
     if (engine_type == "LFTJ") {
         EvaluateQuery::enum_method = [taskPool](TaskSlot& task, int task_id) { EvaluateQuery::LFTJ(taskPool, task, task_id); };
         EvaluateQuery::ParallelExecute(taskPool, multigraphs, unitArgsVec);
@@ -1087,6 +1093,8 @@ void split_C_test(MatchingCommand& command) {
     std::string input_type_runtime = command.getRuntimeType();
     std::string input_type_spawn = command.getSpawnType();
     bool split_one_thread = command.getSplitOneThread();
+    bool frozen_split_guard = command.getFrozenSplitGuard();
+    bool inherit_frozen = command.getInheritFrozen();
     int64_t init_task_count = std::stoll(command.getInitTaskCount());
     std::string back_method_types = command.getBackMethodTypes();
     std::string input_QorCandi_split = command.getQorCandiType();
@@ -1421,6 +1429,8 @@ for (auto& method_type : backMethods) {
     TaskSlot::g_args = new GLOBALARGS(data_graph, query_graph, edge_matrix,
         candidates, candidates_count, output_limit, time_limit);
     TaskSlot::g_args->split_one_thread = split_one_thread;
+    TaskSlot::g_args->frozen_split_guard = frozen_split_guard;
+    TaskSlot::g_args->inherit_frozen = inherit_frozen;
 
     // With -split1thread, a 1-thread run keeps splitting to measure the runtime's
     // overhead compared to the 1-thread NOSPLIT run of the same kernel.
