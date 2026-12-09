@@ -37,6 +37,7 @@ MatchingCommand::MatchingCommand(const int argc, char **argv) : CommandParser(ar
     options_key[OptionKeyword::HugePages] = "-hugepages";
     options_key[OptionKeyword::FrozenSplitGuard] = "-frozensplitguard";
     options_key[OptionKeyword::InheritFrozen] = "-inheritfrozen";
+    options_key[OptionKeyword::FrozenGroups] = "-frozengroups";
     processOptions();
 };
 
@@ -131,6 +132,9 @@ void MatchingCommand::processOptions() {
     // Initial task count and how the visited array is zeroed
     options_value[OptionKeyword::InitTaskCount] = getCommandOption(options_key[OptionKeyword::InitTaskCount]);
     options_value[OptionKeyword::ZeroAllocType] = getCommandOption(options_key[OptionKeyword::ZeroAllocType]);
+
+    // How Circinus stores each group of matches that share their non-frozen vertices
+    options_value[OptionKeyword::FrozenGroups] = getCommandOption(options_key[OptionKeyword::FrozenGroups]);
 }
 
 void MatchingCommand::printCommandOptions() {

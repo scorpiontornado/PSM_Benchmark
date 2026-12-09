@@ -171,6 +171,13 @@ class EvaluateQuery {
     static void bsxGenResult(TaskSlot& task, ui* indep_con_cnt, ui** sep_flag,
                              ui* idx, ui* cnt, ui* un_con_cnt,
                              uint64_t* embedding_level);
+    static uint64_t bsxExpandResult(const std::vector<std::vector<VertexID>>& cans,
+                                    bool* visited_v, ui* embedding, ui* idx,
+                                    int id_unit);
+    static void bsxRecordGroup(
+        const std::vector<std::vector<VertexID>>& cans, const bool* visited_v,
+        const std::unordered_map<VertexID, std::vector<VertexID>>& FU_fns,
+        int id_unit);
     static void productAll(
         TaskSlot& task,
         std::unordered_map<VertexID, std::unordered_map<VertexID, ui*>>&

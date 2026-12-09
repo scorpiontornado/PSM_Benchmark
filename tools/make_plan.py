@@ -93,9 +93,19 @@ RUNTIME_SCHEDULES = ["cBNS", "cBDS", "cOBNS", "cOBDS"]
 # cBDS and cBNS-cq would repeat cBNS: one thread is never idle, so they never split.
 SPLIT_ONE_THREAD = ["cBNS", "cOBNS", "cOBDS"]
 
-# The graph comparison: ranks 1, 11, ..., 51 of HPRD's delivered sweep at 16 threads.
-# TODO: fill in from the HPRD sweep; these two are placeholders.
-GRAPH_COMBOS = ["pEC-cBNS-eCFL", "pEC-cBNS-eCIR"]
+# The graph comparison: ranks 1, 11, ..., 51 of HPRD's delivered sweep at 16 threads
+# (mean rank over its 4 queries), then Yu et al.'s two recommendations. Rank 11 is
+# pEC-cBNS-eCFL, one of the recommendations, so rank 12 takes its place.
+GRAPH_COMBOS = [
+    "pWA-cBNS-eCFL",
+    "pWA-cBDS-eCECI",
+    "pWA-cBNS-eCECI",
+    "pFL-cBDS-eLFTJ",
+    "pUO-cTO-eCFL",
+    "pWA-cST-eCECI",
+    "pEC-cBNS-eCFL",
+    "pEC-cBNS-eCIR",
+]
 
 # HPRD plus the two main graphs that span the widest range of output rates.
 # TODO: pick the two graphs after the noise, pairing, load, inprocess and smoke runs.
@@ -135,6 +145,10 @@ DELIVERY_FLAGS = {
     "delivered-giant-blocks": "-mode match -sink threadlocal -block 4194304",
     "delivered-giant-blocks-hugepages": (
         "-mode match -sink threadlocal -block 4194304 -hugepages"
+    ),
+    # eCIR only: each group of matches stored compressed (see matching/Materializer.h).
+    "delivered-compressed": (
+        "-mode match -sink threadlocal -block 524288 -frozengroups compress"
     ),
     "repaired": "",
     "upstream": "",
@@ -296,8 +310,9 @@ def add_processes(
     for query in queries:
         for name, flags, threads in cells:
             for delivery in deliveries:
-                # TODO: deliver eCIR once the Circinus expansion is validated.
-                if delivery == "delivered" and name.endswith("-eCIR"):
+                # Storing eCIR's matches needs -inheritfrozen or -frozensplitguard
+                # (the binary aborts without), so only cells that add one store eCIR.
+                if "-mode match" in DELIVERY_FLAGS[delivery] and name.endswith("-eCIR"):
                     continue
 
                 delivery_flags = DELIVERY_FLAGS[delivery]
@@ -320,6 +335,27 @@ def add_processes(
                             "flags": f"{flags} {delivery_flags} -time_limit {time_limit}",
                         }
                     )
+
+
+def add_graph_processes(data, queries, processes, runs=1):
+    """Add the graph comparison's processes for one graph, at 16 threads.
+
+    GRAPH_COMBOS run in both columns, and Yu et al.'s recommended eCIR runs again with
+    each of its two miscount fixes (described in GLOBALARGS, matching/Args.h).
+    The guard only counts; -inheritfrozen also stores, as rows and as compressed groups.
+    """
+    cells = make_cells(pick(YU_COMBOS, GRAPH_COMBOS), [16])
+    add_processes(data, queries, cells, BOTH_COLUMNS, processes, runs=runs)
+
+    ecir = YU_COMBOS["pEC-cBNS-eCIR"]
+    guard = {"pEC-cBNS-eCIR-frozensplitguard": f"{ecir} -frozensplitguard"}
+    cells = make_cells(guard, [16])
+    add_processes(data, queries, cells, ["yu-setup"], processes, runs=runs)
+
+    inherit = {"pEC-cBNS-eCIR-inheritfrozen": f"{ecir} -inheritfrozen"}
+    cells = make_cells(inherit, [16])
+    deliveries = ["yu-setup", "delivered", "delivered-compressed"]
+    add_processes(data, queries, cells, deliveries, processes, runs=runs)
 
 
 match experiment:
@@ -446,9 +482,8 @@ match experiment:
             data, queries, with_one_thread(YU_COMBOS), BOTH_COLUMNS, processes=3
         )
 
-        # eCIR again with each of its two miscount fixes, -inheritfrozen and
+        # eCIR counting again with each of its two miscount fixes, -inheritfrozen and
         # -frozensplitguard (described in GLOBALARGS, matching/Args.h).
-        # Yu et al.'s column only, because eCIR is not delivered.
         fixed = {}
         for name, flags in YU_COMBOS.items():
             if name.endswith("-eCIR"):
@@ -456,6 +491,24 @@ match experiment:
                 fixed[f"{name}-frozensplitguard"] = f"{flags} -frozensplitguard"
         add_processes(
             data, queries, make_cells(fixed, THREADS), ["yu-setup"], processes=3
+        )
+
+        # eCIR storing its matches, with -inheritfrozen: every match as a row
+        # (delivered, comparable with the other kernels), and each group compressed
+        # (delivered-compressed, comparable with eCIR counting).
+        inherited = {}
+        for name, flags in fixed.items():
+            if name.endswith("-inheritfrozen"):
+                inherited[name] = flags
+        one_thread = {
+            "NOSPLIT-eCIR-inheritfrozen": (
+                "-QorCandi C -split linear -schedule busy2idlenostop "
+                f"-BackMethods {KERNELS['eCIR']} -inheritfrozen"
+            )
+        }
+        cells = make_cells(inherited, THREADS) + make_cells(one_thread, [1])
+        add_processes(
+            data, queries, cells, ["delivered", "delivered-compressed"], processes=3
         )
 
     case "sweep-dblp":
@@ -519,7 +572,8 @@ match experiment:
     #
     # The queries are runtime-quick's on DBLP, plus the Human and Youtube queries
     # that stored embeddings fastest on 1 thread in the runtime comparison.
-    # On TODS1, run_plan.py keeps up to 24 threads on one NUMA node; 32 spans both.
+    # On TODS1, run_plan.py keeps up to 24 threads on one NUMA node; 32 spans both,
+    # and 48 is one thread on every physical core.
     case "scaling":
         pool = ALL_COMBOS["pEC-cBNS-eLFTJ"]
         lazy = ALL_COMBOS["pEC-cOBNS-lazy-eLFTJ"]
@@ -528,7 +582,7 @@ match experiment:
             "pEC-cBNS-eLFTJ-calloc": f"{pool} -zeroalloc calloc",
             "pEC-cOBNS-lazy-eLFTJ-calloc": f"{lazy} -zeroalloc calloc",
         }
-        threads = [2, 4, 8, 16, 24, 32]
+        threads = [2, 4, 8, 16, 24, 32, 48]
         cells = with_one_thread(combos, threads)
         cells += make_cells(calloc_combos, threads)
         deliveries = [
@@ -600,59 +654,50 @@ match experiment:
                 processes=3,
             )
 
-    # The slowest screened query in each bin, under three CPU sets: one socket,
-    # two sockets, and one socket's cores with their SMT siblings.
+    # The scaling queries at 24 threads on one socket of TODS1 (CPUs 24-47, where the
+    # scaling runs put 24 threads) against 12 cores on each socket (CPUs 12-35).
+    # The scaling runs' 32 threads span both sockets, so this tells whether their jump
+    # from 24 to 32 threads comes from the thread count or from crossing sockets,
+    # for the pool and for lazy oneTBB.
     case "placement":
-        queries = slowest_queries("dblp", "15")
-        cells = make_cells(
-            pick(ALL_COMBOS, ["pEC-cBNS-eCFL", "pEC-cOBNS-lazy-eCFL"]), [16]
-        )
-        for cpus in ["0-15", "0-7,16-23", "0-7,32-39"]:
-            add_processes(
-                graph_path("dblp", "15"),
-                queries,
-                cells,
-                ["delivered"],
-                processes=5,
-                cpus=cpus,
+        pool = ALL_COMBOS["pEC-cBNS-eLFTJ"]
+        lazy = ALL_COMBOS["pEC-cOBNS-lazy-eLFTJ"]
+        combos = {
+            "pEC-cBNS-eLFTJ-calloc": f"{pool} -zeroalloc calloc",
+            "pEC-cOBNS-lazy-eLFTJ-calloc": f"{lazy} -zeroalloc calloc",
+        }
+        cells = make_cells(combos, [24])
+        deliveries = ["count", "delivered-small-blocks", "delivered"]
+        queries = [(graph_path("dblp", "15"), q) for q in slowest_queries("dblp", "15")]
+        for name, labels, query in [
+            ("human", "native", "bin2/Q10-1.txt"),
+            ("youtube", "15", "bin3/Q10-21.txt"),
+        ]:
+            queries.append(
+                (graph_path(name, labels), f"{datasets}/{name}/L{labels}/Q10/{query}")
             )
+        for cpus in ["24-47", "12-35"]:
+            for data, query in queries:
+                add_processes(data, [query], cells, deliveries, processes=5, cpus=cpus)
 
     case "graphs":
-        cells = make_cells(pick(YU_COMBOS, GRAPH_COMBOS), [16])
         # HPRD at 15 labels comes from the sweep.
         for name, labels in MAIN[1:]:
-            add_processes(
-                graph_path(name, labels),
-                screened_queries(name, labels, 2),
-                cells,
-                BOTH_COLUMNS,
-                processes=3,
-            )
+            queries = screened_queries(name, labels, 2)
+            add_graph_processes(graph_path(name, labels), queries, processes=3)
 
     case "labels":
-        cells = make_cells(pick(YU_COMBOS, GRAPH_COMBOS), [16])
         for name in ["HPRD", "dblp"]:
             for labels in ["1", "5", "15", "30", "45", "60"]:
-                add_processes(
-                    graph_path(name, labels),
-                    first_queries(name, labels),
-                    cells,
-                    BOTH_COLUMNS,
-                    processes=3,
-                )
+                queries = first_queries(name, labels)
+                add_graph_processes(graph_path(name, labels), queries, processes=3)
 
     # Size 10 at 15 labels comes from the label experiment.
     case "sizes":
-        cells = make_cells(pick(YU_COMBOS, GRAPH_COMBOS), [16])
         for name in ["HPRD", "dblp"]:
             for size in [20, 30]:
-                add_processes(
-                    graph_path(name, "15"),
-                    first_queries(name, "15", size),
-                    cells,
-                    BOTH_COLUMNS,
-                    processes=3,
-                )
+                queries = first_queries(name, "15", size)
+                add_graph_processes(graph_path(name, "15"), queries, processes=3)
 
     # 30 s against 300 s time limits, to measure how much the 30 s limit biases results.
     # The delivered runs are the pool against lazy oneTBB (cBNS and cOBNS-lazy).
@@ -691,7 +736,6 @@ match experiment:
         runtime = pick(
             ALL_COMBOS, [f"pEC-{c}-{e}" for c in schedules for e in ["eLFTJ", "eCFL"]]
         )
-        graph_cells = make_cells(pick(YU_COMBOS, GRAPH_COMBOS), [16])
         for name, labels in LARGE:
             data = graph_path(name, labels)
             queries = first_queries(name, labels)
@@ -703,7 +747,7 @@ match experiment:
                 processes=1,
                 runs=3,
             )
-            add_processes(data, queries, graph_cells, BOTH_COLUMNS, processes=1, runs=3)
+            add_graph_processes(data, queries, processes=1, runs=3)
 
     case _:
         sys.exit(f"unknown experiment {experiment}")

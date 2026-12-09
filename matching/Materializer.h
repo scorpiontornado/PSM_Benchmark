@@ -27,10 +27,11 @@ class UnitArgs;
     QSplit rejects -mode count, because the join phase consumes the per-unit
     tables and produces nothing without them.
 
-    One emit site is deliberately not materialized: bsxGenResult (Circinus with
-    frozen sets) adds a whole compressed group to the embedding count without
-    ever forming the individual embeddings. Under that engine storedCount() is
-    lower than the reported embedding count.
+    bsxGenResult (Circinus with frozen sets) is the one emit site that differs by
+    -frozengroups. Under count it adds the size of a whole group of matches without
+    forming them. Under match it stores every match by default (expand), or with
+    compress stores each group as rows of its matched vertices and candidate lists,
+    so storedCount() counts rows, not matches.
 */
 enum ResultMode {
     RESULT_COUNT = 0, // count embeddings; store nothing

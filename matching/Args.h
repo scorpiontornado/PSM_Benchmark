@@ -136,6 +136,10 @@ struct GLOBALARGS {
     // -inheritfrozen (Circinus only): a task split off below every frozen query
     // vertex still treats them as frozen, so each leaf counts its whole frozen group.
     bool inherit_frozen{false};
+    // -frozengroups compress (Circinus only, with -mode match): store each frozen
+    // group compressed, as its matched vertices plus the frozen vertices' candidate
+    // lists, instead of one row per match (-frozengroups expand, the default).
+    bool compress_frozen_groups{false};
     int count_unit{0};
     UnitArgs **unitArgsVec{nullptr};
 

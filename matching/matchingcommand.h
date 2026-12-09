@@ -64,6 +64,7 @@ enum OptionKeyword {
     HugePages = 31,                       // -hugepages, present or absent
     FrozenSplitGuard = 32,                // -frozensplitguard, present or absent
     InheritFrozen = 33,                   // -inheritfrozen, present or absent
+    FrozenGroups = 34,                    // -frozengroups, expand | compress
 };
 
 class MatchingCommand : public CommandParser{
@@ -217,6 +218,10 @@ public:
 
     bool getInheritFrozen() {
         return commandOptionExists(options_key[OptionKeyword::InheritFrozen]);
+    }
+
+    std::string getFrozenGroups() {
+        return options_value[OptionKeyword::FrozenGroups] == "" ? "expand" : options_value[OptionKeyword::FrozenGroups];
     }
 };
 

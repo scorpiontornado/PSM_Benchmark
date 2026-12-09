@@ -852,9 +852,17 @@ for (auto& method_type : backMethods) {
         abort();
     }
 
-    if (command.getFrozenSplitGuard() || command.getInheritFrozen()) {
-        LOG() << "Error: -frozensplitguard and -inheritfrozen support only "
-              << "-QorCandi C." << std::endl;
+    if (command.getFrozenSplitGuard() || command.getInheritFrozen()
+        || command.getFrozenGroups() != "expand") {
+        LOG() << "Error: -frozensplitguard, -inheritfrozen and -frozengroups support "
+              << "only -QorCandi C." << std::endl;
+        abort();
+    }
+
+    // QSplit joins stored matches, and Circinus stores them correctly only with
+    // -inheritfrozen or -frozensplitguard, which QSplit doesn't support.
+    if (engine_type == "CIRCINUS") {
+        LOG() << "Error: Circinus supports only -QorCandi C." << std::endl;
         abort();
     }
 
@@ -1095,6 +1103,17 @@ void split_C_test(MatchingCommand& command) {
     bool split_one_thread = command.getSplitOneThread();
     bool frozen_split_guard = command.getFrozenSplitGuard();
     bool inherit_frozen = command.getInheritFrozen();
+    std::string frozen_groups = command.getFrozenGroups();
+    if (frozen_groups != "expand" && frozen_groups != "compress") {
+        LOG() << "Error: -frozengroups must be expand or compress." << std::endl;
+        abort();
+    }
+    // A compressed group is several rows, which other threads' rows could split up
+    // in the one shared table that globallock writes to.
+    if (frozen_groups == "compress" && command.getSinkType() == "globallock") {
+        LOG() << "Error: -frozengroups compress needs -sink threadlocal." << std::endl;
+        abort();
+    }
     int64_t init_task_count = std::stoll(command.getInitTaskCount());
     std::string back_method_types = command.getBackMethodTypes();
     std::string input_QorCandi_split = command.getQorCandiType();
@@ -1248,6 +1267,15 @@ for (auto& method_type : backMethods) {
     }
     if (engine_type == "CIRCINUS") {
         FROZEN_SET_FLAG = 1;
+    }
+
+    // Without either flag, a task split off below every frozen vertex stores one row
+    // per leaf with the frozen vertices unfilled.
+    if (engine_type == "CIRCINUS" && RESULT_MODE == ResultMode::RESULT_MATCH
+        && !inherit_frozen && !frozen_split_guard) {
+        LOG() << "Error: storing Circinus's matches needs -inheritfrozen or "
+              << "-frozensplitguard." << std::endl;
+        abort();
     }
 
     if (engine_type == "GQL" || engine_type == "CECI")  {
@@ -1431,6 +1459,7 @@ for (auto& method_type : backMethods) {
     TaskSlot::g_args->split_one_thread = split_one_thread;
     TaskSlot::g_args->frozen_split_guard = frozen_split_guard;
     TaskSlot::g_args->inherit_frozen = inherit_frozen;
+    TaskSlot::g_args->compress_frozen_groups = frozen_groups == "compress";
 
     // With -split1thread, a 1-thread run keeps splitting to measure the runtime's
     // overhead compared to the 1-thread NOSPLIT run of the same kernel.

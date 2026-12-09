@@ -516,6 +516,112 @@ EvaluateQuery::bsxSepDiff(std::vector<VertexID> &v_cans, const ui *indep_con_cnt
     return forward_idx;
 }
 
+// Form every match in a frozen group, record each one, and return how many there
+// were. cans[u] lists the candidates of query vertex u, with a single entry for a
+// vertex that is already matched. A data vertex marked in visited_v is unavailable,
+// and the marks this function sets are cleared before it returns. Overwrites
+// embedding[u] for the frozen vertices (a matched vertex keeps its value), and needs
+// idx to hold cans.size() entries. Like eLFTJ, it checks the time limit after every
+// vertex it assigns, so also before storing each match, and inside branches that
+// store nothing. Past the limit it sets overtime, clears its marks and returns,
+// and the kernel's own check after the group then ends the task.
+uint64_t
+EvaluateQuery::bsxExpandResult(const std::vector<std::vector<VertexID>>& cans, bool* visited_v, ui* embedding, ui* idx, int id_unit) {
+    int qnum = (int)cans.size();
+    uint64_t expanded = 0;
+    int depth = 0;
+    idx[depth] = 0;
+    while (depth >= 0) {
+        if (idx[depth] == cans[depth].size()) {
+            depth--;
+            if (depth >= 0) {
+                visited_v[embedding[depth]] = false;
+            }
+            continue;
+        }
+        VertexID v = cans[depth][idx[depth]];
+        idx[depth]++;
+        if (visited_v[v]) {
+            continue;
+        }
+        embedding[depth] = v;
+        if (intTimer::getClockNano() >= TaskSlot::g_args->time_limit) {
+            TaskSlot::g_args->overtime = true;
+            for (int d = 0; d < depth; d++) {
+                visited_v[embedding[d]] = false;
+            }
+            return expanded;
+        }
+        if (depth == qnum - 1) {
+            Materializer::record(id_unit, embedding, qnum);
+            expanded++;
+        } else {
+            visited_v[v] = true;
+            depth++;
+            idx[depth] = 0;
+        }
+    }
+    return expanded;
+}
+
+// In the first row of a compressed group, a frozen vertex's slot holds the size of
+// its candidate list with this bit set, so the row also says which slots are frozen.
+constexpr ui FROZEN_LIST_SIZE_BIT = 1u << 31;
+
+// Record a frozen group compressed: one row of the query's data vertices, in which
+// each frozen vertex's slot holds its list size (see FROZEN_LIST_SIZE_BIT), then
+// the frozen vertices' candidate lists in vertex-id order, packed into rows of the
+// same width with zeros after the last value. Expanding a group means picking one
+// candidate per frozen vertex with every data vertex in the match distinct.
+// Candidates marked in visited_v are left out, as the count and bsxExpandResult
+// leave them out.
+void
+EvaluateQuery::bsxRecordGroup(const std::vector<std::vector<VertexID>>& cans,
+                              const bool* visited_v,
+                              const std::unordered_map<VertexID, std::vector<VertexID>>& FU_fns,
+                              int id_unit) {
+    ui qnum = cans.size();
+    ui row[MAXIMUM_QUERY_GRAPH_SIZE];
+    for (ui u = 0; u < qnum; ++u) {
+        if (FU_fns.find(u) == FU_fns.end()) {
+            row[u] = cans[u][0];
+            continue;
+        }
+        ui available = 0;
+        for (VertexID v : cans[u]) {
+            if (!visited_v[v]) {
+                available++;
+            }
+        }
+        row[u] = FROZEN_LIST_SIZE_BIT | available;
+    }
+    Materializer::record(id_unit, row, qnum);
+
+    ui filled = 0;
+    for (ui u = 0; u < qnum; ++u) {
+        if (FU_fns.find(u) == FU_fns.end()) {
+            continue;
+        }
+        for (VertexID v : cans[u]) {
+            if (visited_v[v]) {
+                continue;
+            }
+            row[filled] = v;
+            filled++;
+            if (filled == qnum) {
+                Materializer::record(id_unit, row, qnum);
+                filled = 0;
+            }
+        }
+    }
+    if (filled > 0) {
+        for (ui i = filled; i < qnum; ++i) {
+            row[i] = 0;
+        }
+        Materializer::record(id_unit, row, qnum);
+    }
+}
+
 void
 EvaluateQuery::bsxGenResult(TaskSlot& task, ui *indep_con_cnt, ui** sep_flag, ui* idx, ui* cnt, ui* un_con_cnt, uint64_t* embedding_level) {
     // auto& visited_v = index.visited_v;
@@ -553,6 +659,20 @@ EvaluateQuery::bsxGenResult(TaskSlot& task, ui *indep_con_cnt, ui** sep_flag, ui
             cans[u].emplace_back(embedding[u]);
             visited_v[embedding[u]] = false;
         }
+    }
+
+    // -mode match with -frozengroups expand: store every match in the group, and
+    // count them as they are stored instead of with the formula below.
+    if (RESULT_MODE == ResultMode::RESULT_MATCH && !TaskSlot::g_args->compress_frozen_groups) {
+        task.l_args->l_embedding_count += bsxExpandResult(cans, visited_v, embedding, idx, task.l_args->id_unit);
+        // The same restore as the formula's below, so the search after this group
+        // is the same whichever way the group is handled.
+        for (ui u = 0; u < FU_fns.size(); ++u) {
+            if (FU_fns.find(u) == FU_fns.end()) {
+                visited_v[embedding[u]] = true;
+            }
+        }
+        return;
     }
 
     // std::ostringstream oss;
@@ -650,9 +770,14 @@ EvaluateQuery::bsxGenResult(TaskSlot& task, ui *indep_con_cnt, ui** sep_flag, ui
         }
     }
 
+    // -mode match with -frozengroups compress: store the group as counted. The
+    // formula above reorders each candidate list but keeps its contents.
+    if (RESULT_MODE == ResultMode::RESULT_MATCH) {
+        bsxRecordGroup(cans, visited_v, FU_fns, task.l_args->id_unit);
+    }
+
     int64_t& l_embedding_count = task.l_args->l_embedding_count;
-    // Counts a whole compressed group without ever forming the individual
-    // embeddings, so there is nothing for Materializer::record to store here.
+    // The size of the whole group, without forming its matches.
     l_embedding_count += embedding_cnt;
     for (ui u = 0; u < FU_fns.size(); ++u) {
         if (FU_fns.find(u) == FU_fns.end()) {

@@ -17,12 +17,14 @@ Each batch appends the machine's state at its start to <results_dir>/machine.txt
 """
 
 import argparse
+import collections
 import csv
 import hashlib
 import math
 import os
 import random
 import re
+import resource
 import subprocess
 import time
 
@@ -175,6 +177,14 @@ parser.add_argument(
     help="delete the results of every process in the plan first, so all of them rerun",
 )
 args = parser.parse_args()
+
+# Each process may use at most 40% of the machine's memory, so a run that would fill
+# the machine fails with an allocation error instead of getting processes killed.
+# A crash writes no core file, which could be as big as that memory.
+memory = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+cap = memory * 4 // 10
+resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 # A process's id is a hash of its plan row plus a number among identical rows, so
 # regenerating the plan
@@ -414,8 +424,13 @@ def finish(socket):
         writer.writeheader()
 
         # Only GSplit stores whole embeddings.
-        # QSplit stores its units' partial matches, so the two counts differ.
-        check_stored = "-QorCandi C" in row["flags"] and "-mode match" in row["flags"]
+        # QSplit stores its units' partial matches, and compressed eCIR stores rows
+        # of groups, so for them the two counts differ.
+        check_stored = (
+            "-QorCandi C" in row["flags"]
+            and "-mode match" in row["flags"]
+            and "-frozengroups compress" not in row["flags"]
+        )
 
         for number, run in enumerate(runs, 1):
             if run.get("overtime") == "1":
@@ -505,13 +520,20 @@ with open(results_path, "w", newline="") as f:
     writer.writerows(results)
 
 # Completed runs of one query should agree on its embeddings, whatever the combination.
+# When they don't, name the combinations whose runs differ from the most common count.
 counts = {}
 for r in results:
     if r["embeddings"] and r["overtime"] == "0":
-        counts.setdefault((r["data"], r["query"]), set()).add(r["embeddings"])
-for (data, query), found in counts.items():
+        counts.setdefault((r["data"], r["query"]), []).append(r)
+for (data, query), runs in counts.items():
+    found = collections.Counter(r["embeddings"] for r in runs)
     if len(found) > 1:
-        print(f"COUNTS DISAGREE: {data} {query}: {sorted(found)}")
+        common, agree = found.most_common(1)[0]
+        differ = sorted({r["combination"] for r in runs if r["embeddings"] != common})
+        print(
+            f"COUNTS DISAGREE: {data} {query}: {agree} runs count {common}; "
+            f"{len(runs) - agree} differ, from {', '.join(differ)}"
+        )
 minutes = (time.time() - batch_start) / 60
 print(f"{skipped} processes skipped because a repeat of theirs timed out")
 print(f"done in {minutes:.0f} min: {results_path}")
