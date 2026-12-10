@@ -11,7 +11,8 @@ Each process writes its driver log, rows, stderr (ending with /usr/bin/time -v's
 report) and, with --perf, perf stat's output to <results_dir>/runs/, and
 <results_dir>/results.csv collects the rows of the plan's processes at the end.
 Rerunning skips processes that already have their rows, so a killed batch resumes.
-After a run times out, the identical processes of its cell that haven't run are skipped.
+After a process fails, the identical processes of its cell that haven't run are skipped,
+and failed processes don't run again on resume.
 Files of processes no longer in the plan stay in runs/ but are left out of results.csv.
 Each batch appends the machine's state at its start to <results_dir>/machine.txt.
 """
@@ -236,30 +237,31 @@ def cell_of(row):
     return row["id"].rsplit("-", 1)[0]
 
 
-# Once any repeat of a cell times out, its remaining repeats are skipped and the cell
-# counts as timed out, so time-limited cells cost one run instead of every repeat.
-timed_out_cells = set()
+# Once any repeat of a cell fails (a run recorded no embedding count), its remaining
+# repeats are skipped, so a cell that hits the memory cap costs one repeat, not all.
+skipped_cells = set()
 
-# A process runs again from the start unless every run recorded an embedding count,
-# so a driver that crashed or was killed partway reruns on the next resume.
-unfinished = []
+# A process runs unless it already has a CSV of its runs. A batch stopped with Ctrl-C
+# writes none for the processes it interrupted, so they run again after resuming.
+not_run = []
 for row in plan:
+    if not os.path.exists(run_path(row, "csv")):
+        not_run.append(row)
+        continue
+
     finished = 0
-    if os.path.exists(run_path(row, "csv")):
-        with open(run_path(row, "csv")) as f:
-            for r in csv.DictReader(f):
-                if r["embeddings"]:
-                    finished += 1
-                if r["overtime"] == "1":
-                    timed_out_cells.add(cell_of(row))
+    with open(run_path(row, "csv")) as f:
+        for r in csv.DictReader(f):
+            if r["embeddings"]:
+                finished += 1
     if finished < int(row["runs"]):
-        unfinished.append(row)
+        skipped_cells.add(cell_of(row))
 
 todo = []
-for row in unfinished:
-    if cell_of(row) not in timed_out_cells:
+for row in not_run:
+    if cell_of(row) not in skipped_cells:
         todo.append(row)
-skipped = len(unfinished) - len(todo)
+skipped = len(not_run) - len(todo)
 
 # With --pair, a process shares the machine with one other only if it has no CPU set of
 # its own and fits on one socket.
@@ -292,7 +294,7 @@ for p in sorted(passes):
     pass_ends[len(order)] = p
 print(
     f"{len(todo)} of {len(plan)} processes to run, in {len(passes)} passes; "
-    f"{skipped} skipped because a repeat timed out",
+    f"{skipped} skipped because a repeat failed",
     flush=True,
 )
 
@@ -378,16 +380,17 @@ def finish(socket):
 
     runs = parse(log_text, time_text)
     row = job["row"]
-    failed = job["process"].returncode != 0 or len(runs) < int(row["runs"])
+    counted = 0
     for run in runs:
-        if not run["embeddings"]:
-            failed = True
-    if failed:
+        if run["embeddings"]:
+            counted += 1
+    if counted < int(row["runs"]):
+        skipped_cells.add(cell_of(row))
+    if counted < int(row["runs"]) or job["process"].returncode != 0:
         name = f"{row['experiment']} {row['combination']} t={row['threads']}"
         print(f"{CLEAR_LINE}FAILED: {name}, see {job['log']}", flush=True)
 
-    # A process with no runs still gets one row, so the failure shows in the results
-    # and the next resume runs it again.
+    # A process with no runs still gets one row, so the failure shows in the results.
     if not runs:
         runs = [{}]
 
@@ -433,8 +436,6 @@ def finish(socket):
         )
 
         for number, run in enumerate(runs, 1):
-            if run.get("overtime") == "1":
-                timed_out_cells.add(cell_of(row))
             finished = run.get("overtime") == "0"
             stored = run.get("stored_embeddings")
             if check_stored and finished and stored != run.get("embeddings"):
@@ -478,7 +479,7 @@ with open(os.path.join(args.results_dir, "machine.txt"), "a") as f:
 # A paired process waits for a free socket.
 batch_start = time.time()
 for n, row in enumerate(order, 1):
-    if cell_of(row) in timed_out_cells:
+    if cell_of(row) in skipped_cells:
         skipped += 1
     elif row["id"] in alone_ids:
         while running:
@@ -535,5 +536,5 @@ for (data, query), runs in counts.items():
             f"{len(runs) - agree} differ, from {', '.join(differ)}"
         )
 minutes = (time.time() - batch_start) / 60
-print(f"{skipped} processes skipped because a repeat of theirs timed out")
+print(f"{skipped} processes skipped because a repeat of theirs failed")
 print(f"done in {minutes:.0f} min: {results_path}")

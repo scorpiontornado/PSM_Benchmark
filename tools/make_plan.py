@@ -745,8 +745,13 @@ match experiment:
             ALL_COMBOS, [f"pEC-{c}-{e}" for c in schedules for e in ["eLFTJ", "eCFL"]]
         )
         for name, labels in LARGE:
+            # On LDBC SF10, filtering alone takes the 30 s limit for the queries
+            # of bins 2 and 3, so every run of theirs counts 0 embeddings.
+            bins = BINS
+            if name == "ldbc-sf10":
+                bins = ["1"]
             data = graph_path(name, labels)
-            queries = first_queries(name, labels)
+            queries = first_queries(name, labels, bins=bins)
             add_processes(
                 data,
                 queries,
