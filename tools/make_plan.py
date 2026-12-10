@@ -107,11 +107,10 @@ GRAPH_COMBOS = [
     "pEC-cBNS-eCIR",
 ]
 
-# HPRD plus the two main graphs that span the widest range of output rates.
-# TODO: pick the two graphs after the noise, pairing, load, inprocess and smoke runs.
-# dblp and youtube are placeholders.
 DELIVERY_GRAPHS = [("HPRD", "15"), ("dblp", "15"), ("youtube", "15")]
 
+# The main graphs. 15 random labels is the smallest of Yu et al.'s four label counts
+# (their Section 6.1); HPRD and Human also come with native labels.
 MAIN = [
     ("HPRD", "15"),
     ("human", "15"),
@@ -242,12 +241,16 @@ def slowest_queries(name, labels):
     return queries
 
 
-def first_queries(name, labels, size=10, bins=BINS):
-    """The first generated query in each density bin, unscreened.
+def first_queries(name, labels, size=10, bins=BINS, count=1):
+    """The first `count` generated queries in each density bin, unscreened.
 
     A bin can be empty on a dense graph, where random walks rarely give sparse queries.
     """
-    paths = [f"{datasets}/{name}/L{labels}/Q{size}/bin{b}/Q{size}-1.txt" for b in bins]
+    paths = []
+    for b in bins:
+        pool = f"{datasets}/{name}/L{labels}/Q{size}/bin{b}"
+        for number in range(1, count + 1):
+            paths.append(f"{pool}/Q{size}-{number}.txt")
     return [p for p in paths if os.path.exists(p)]
 
 
@@ -658,7 +661,9 @@ match experiment:
     # scaling runs put 24 threads) against 12 cores on each socket (CPUs 12-35).
     # The scaling runs' 32 threads span both sockets, so this tells whether their jump
     # from 24 to 32 threads comes from the thread count or from crossing sockets,
-    # for the pool and for lazy oneTBB.
+    # for the pool and for lazy oneTBB. A third set, 12 cores of one socket with both
+    # hardware threads of each (CPUs 24-35 and their siblings 72-83), measures what
+    # sharing a core costs.
     case "placement":
         pool = ALL_COMBOS["pEC-cBNS-eLFTJ"]
         lazy = ALL_COMBOS["pEC-cOBNS-lazy-eLFTJ"]
@@ -676,27 +681,30 @@ match experiment:
             queries.append(
                 (graph_path(name, labels), f"{datasets}/{name}/L{labels}/Q10/{query}")
             )
-        for cpus in ["24-47", "12-35"]:
+        for cpus in ["24-47", "12-35", "24-35,72-83"]:
             for data, query in queries:
                 add_processes(data, [query], cells, deliveries, processes=5, cpus=cpus)
 
+    # The first 3 queries of every density bin, unscreened - the analysis filters out
+    # queries too short to time, and reports those that time out after 30 s separately.
     case "graphs":
-        # HPRD at 15 labels comes from the sweep.
-        for name, labels in MAIN[1:]:
-            queries = screened_queries(name, labels, 2)
+        for name, labels in MAIN:
+            queries = first_queries(name, labels, count=3)
             add_graph_processes(graph_path(name, labels), queries, processes=3)
 
+    # The first 3 queries of every density bin, like the graph comparison.
     case "labels":
         for name in ["HPRD", "dblp"]:
             for labels in ["1", "5", "15", "30", "45", "60"]:
-                queries = first_queries(name, labels)
+                queries = first_queries(name, labels, count=3)
                 add_graph_processes(graph_path(name, labels), queries, processes=3)
 
-    # Size 10 at 15 labels comes from the label experiment.
+    # The first 3 queries of every density bin. Size 10 at 15 labels comes from the
+    # label experiment.
     case "sizes":
         for name in ["HPRD", "dblp"]:
             for size in [20, 30]:
-                queries = first_queries(name, "15", size)
+                queries = first_queries(name, "15", size, count=3)
                 add_graph_processes(graph_path(name, "15"), queries, processes=3)
 
     # 30 s against 300 s time limits, to measure how much the 30 s limit biases results.
