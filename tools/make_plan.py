@@ -2,10 +2,12 @@
 """Write the plan CSV for one Thesis C experiment, for run_plan.py.
 
 Usage: python3 tools/make_plan.py <experiment> <datasets_dir> <plan.csv> [max_threads]
+       [time_limit]
 
 Run from the repo root. Experiments on the main graphs read the screened.txt files
 written by screen_queries.py. max_threads (default 64) drops the processes above it,
-for machines where 64 threads aren't allowed.
+for machines where 64 threads aren't allowed. time_limit (default 30 s) applies to
+every process whose experiment doesn't set its own.
 """
 
 import csv
@@ -197,6 +199,9 @@ experiment, datasets, out_path = sys.argv[1:4]
 max_threads = 64
 if len(sys.argv) > 4:
     max_threads = int(sys.argv[4])
+default_time_limit = 30
+if len(sys.argv) > 5:
+    default_time_limit = int(sys.argv[5])
 rows = []
 unscreened = []
 
@@ -300,7 +305,7 @@ def add_processes(
     deliveries,
     processes,
     binary=THESIS,
-    time_limit=30,
+    time_limit=default_time_limit,
     cpus="",
     runs=1,
 ):
