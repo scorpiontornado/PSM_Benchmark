@@ -76,7 +76,8 @@ ONETBB = {
 }
 
 # The oneTBB ablations, each mapped to the flags that replace -schedule.
-# They run only under pEC with eLFTJ and eCFL.
+# They run only with eLFTJ and eCFL: under pEC in the runtime comparison, and
+# under more splits in runtime-splits.
 ONETBB_ABLATIONS = {
     "cBNS-cq": "-schedule busy2idlenostop -queue concurrent",
     "cOBNS-lazy": (
@@ -184,11 +185,12 @@ for c, (splits, flags) in ONETBB.items():
             )
 
 ABLATION_COMBOS = {}
-for c, flags in ONETBB_ABLATIONS.items():
-    for e in ["eLFTJ", "eCFL"]:
-        ABLATION_COMBOS[f"pEC-{c}-{e}"] = (
-            f"-QorCandi C -split linear {flags} -BackMethods {KERNELS[e]}"
-        )
+for p, split in GSPLIT_SPLITS.items():
+    for c, flags in ONETBB_ABLATIONS.items():
+        for e in ["eLFTJ", "eCFL"]:
+            ABLATION_COMBOS[f"{p}-{c}-{e}"] = (
+                f"-QorCandi C -split {split} {flags} -BackMethods {KERNELS[e]}"
+            )
 
 ALL_COMBOS = YU_COMBOS | ONETBB_COMBOS | ABLATION_COMBOS
 
@@ -550,6 +552,25 @@ match experiment:
                 with_one_thread(combos) + split_one_thread(combos),
                 ["delivered"],
                 processes=5,
+            )
+
+    # The pool against lazy oneTBB with every split, on the runtime comparison's
+    # graphs and queries, in one batch so the splits share a binary and a machine.
+    # Eager oneTBB stays pEC-only (the runtime comparison).
+    case "runtime-splits":
+        names = []
+        for p in GSPLIT_SPLITS:
+            for c in ["cBNS", "cBNS-cq", "cOBNS-lazy", "cBDS", "cOBDS-lazy"]:
+                for e in ["eLFTJ", "eCFL"]:
+                    names.append(f"{p}-{c}-{e}")
+        combos = pick(ALL_COMBOS, names)
+        for name, labels in MAIN:
+            add_processes(
+                graph_path(name, labels),
+                screened_queries(name, labels, 3),
+                with_one_thread(combos),
+                ["delivered"],
+                processes=3,
             )
 
     # A small runtime comparison for trying out a change to the runtime: on DBLP, the

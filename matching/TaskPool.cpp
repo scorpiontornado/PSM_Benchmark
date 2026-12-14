@@ -791,9 +791,17 @@ TaskPool::splitTaskU(TaskSlot& parent_task, int down_depth) {
         */
         int containerCount;
         if (use_onetbb) {
-            // No cap under oneTBB: one piece per remaining candidate under -split layer, otherwise halve
+            // Under -split layer, one piece per remaining candidate. Lazy caps the new
+            // tasks at the free task slots, as the pool caps them at the room left in
+            // its queue; without a cap, one split on a large graph can allocate tens of GB.
+            // Every other split halves.
             if (split_type == SplitType::LAYER) {
                 containerCount = left_idx_count;
+                if (lazy_spawn) {
+                    int64_t free_slots = static_cast<int64_t>(THREADS_NUMBER)
+                        - unstarted_task_num.load(std::memory_order_relaxed);
+                    containerCount = std::min<int64_t>(left_idx_count, std::max<int64_t>(free_slots, 1) + 1);
+                }
             } else {
                 containerCount = 2;
             }
@@ -1235,9 +1243,17 @@ TaskPool::splitTask(TaskSlot& parent_task, int down_depth) {
         */
         int containerCount;
         if (use_onetbb) {
-            // No cap under oneTBB: one piece per remaining candidate under -split layer, otherwise halve
+            // Under -split layer, one piece per remaining candidate. Lazy caps the new
+            // tasks at the free task slots, as the pool caps them at the room left in
+            // its queue; without a cap, one split on a large graph can allocate tens of GB.
+            // Every other split halves.
             if (split_type == SplitType::LAYER) {
                 containerCount = left_idx_count;
+                if (lazy_spawn) {
+                    int64_t free_slots = static_cast<int64_t>(THREADS_NUMBER)
+                        - unstarted_task_num.load(std::memory_order_relaxed);
+                    containerCount = std::min<int64_t>(left_idx_count, std::max<int64_t>(free_slots, 1) + 1);
+                }
             } else {
                 containerCount = 2;
             }
